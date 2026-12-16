@@ -10,6 +10,8 @@ cd "${BASE_DIR}"
 # specific version and verify SHA-256 before executing.
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/lib/pinned_versions.sh"
+# shellcheck disable=SC1091
+source "${REPO_ROOT}/lib/install_uv.sh"
 
 # Per-account passwords (issue #18): each automated user gets its own
 # randomly generated password stored in a root-owned 0600 file under
@@ -235,6 +237,8 @@ for profile in "\$HOME/.zprofile" "\$HOME/.zshrc" "\$HOME/.bash_profile" "\$HOME
     echo "\$CARGO_PATH_SNIPPET" >> "\$profile"
   fi
 done
+
+$(grq_uv_setup_block)
 
 # Generate SSH key if missing
 if [[ ! -f "\$HOME/.ssh/id_ed25519" ]]; then
