@@ -178,6 +178,7 @@ Run the setup script to configure an Ubuntu server node:
 - Creates per-user setup scripts (`~/setup.sh`) for:
   - Deno installation
   - Rust installation
+  - uv installation (pinned, for Python scripts)
   - SSH key generation
   - GRQ repository setup
 
@@ -196,6 +197,8 @@ After running either setup script, login as each automated user and run:
 This will:
 
 - Install Rust toolchain (macOS) or Deno and Rust (Ubuntu)
+- Install uv into `~/.local/bin` (both), and rerunning it moves uv to the
+  pinned release
 - Generate SSH keys
 - Configure git
 - Clone the GRQ repository
@@ -220,6 +223,7 @@ Pinned installers:
 | Homebrew (`Homebrew/install`) | commit SHA in URL | SHA-256 of `install.sh` |
 | rustup (`sh.rustup.rs`) | SHA-256 of installer script | yes |
 | Deno (`deno.land/install.sh`) | SHA-256 of installer script | yes |
+| uv (release wheel on PyPI) | version and per-platform wheel URL | SHA-256 of the wheel, before unpacking ([`lib/install_uv.sh`](lib/install_uv.sh)) |
 
 All pinned hashes live in [`lib/pinned_versions.sh`](lib/pinned_versions.sh)
 and the verification helper in [`lib/verify_installer.sh`](lib/verify_installer.sh).
@@ -471,6 +475,7 @@ bash tests/per_user_password_test.sh < /dev/null
 | `ssh_tofu_test.sh` | SSH host-key pinning on the admin LAN (issue #17) |
 | `input_validation_test.sh` | Username / node-number / XML-escape validators (issue #19) |
 | `generated_user_setup_test.sh` | Per-user `~/setup.sh` heredoc rendering |
+| `install_uv_test.sh` | Pinned uv install and its block in every per-user `~/setup.sh` |
 | `heredoc_render_test.sh` | Heredoc-driven config rendering |
 | `shellcheck_workflow_test.sh` | CI ShellCheck workflow shape |
 | `readme_documentation_test.sh` | This documentation contract (issue #27) |

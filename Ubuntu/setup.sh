@@ -22,6 +22,8 @@ cd "${BASE_DIR}"
 # specific version and verify SHA-256 before executing.
 # shellcheck disable=SC1091
 source "${REPO_ROOT}/lib/pinned_versions.sh"
+# shellcheck disable=SC1091
+source "${REPO_ROOT}/lib/install_uv.sh"
 
 # Per-account passwords (issue #18): each automated user gets its own
 # randomly generated password stored in a root-owned 0600 file under
@@ -170,10 +172,12 @@ create_user_setup_script() {
 
   # Check if script already exists and is up to date. Issue #17 added the
   # StrictHostKeyChecking marker, so any script written before that fix is
-  # treated as stale and regenerated.
+  # treated as stale and regenerated. The UV_VERSION marker does the same for
+  # a script written before uv was pinned, or pinned to another release.
   if [[ -f "$SCRIPT_PATH" ]] \
       && grep -q "NODE_NUMBER=${NODE_NUMBER}" "$SCRIPT_PATH" \
-      && grep -q "StrictHostKeyChecking=yes" "$SCRIPT_PATH"; then
+      && grep -q "StrictHostKeyChecking=yes" "$SCRIPT_PATH" \
+      && grep -q "UV_VERSION=${UV_VERSION}" "$SCRIPT_PATH"; then
     echo "Setup script for $USERNAME already exists and is current"
   else
     echo "Creating/updating setup script for $USERNAME"
@@ -257,6 +261,8 @@ if ! grep -q "export PATH.*\.cargo/bin" "\$BASHRC" 2>/dev/null; then
   echo 'export PATH="\$HOME/.cargo/bin:\$PATH"' >> "\$BASHRC"
   echo "Added Rust to PATH in .bashrc"
 fi
+
+$(grq_uv_setup_block)
 
 # Check if jq is available (should be system-wide)
 if ! command -v jq &> /dev/null; then
