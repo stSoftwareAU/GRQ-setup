@@ -37,7 +37,7 @@ jobs:
       - if: steps.detect-deno.outputs.present == 'true'
         uses: denoland/setup-deno@667a34cdef165d8d2b2e98dde39547c9daac7282
         with:
-          deno-version: v2.x
+          deno-version-file: .deno-version
       - if: steps.detect-deno.outputs.present == 'true'
         name: Validate Mermaid blocks
         run: deno run --allow-read --allow-env=DEBUG,LOG_LEVEL,CONFIG_PATH,OUTPUT_JSON worker/deno/mod.ts check-mermaid
