@@ -5,13 +5,19 @@
 # release must sit at or above the patched floor for its line:
 #   26 -> 26.15.1, 24 -> 24.24.0, 22 -> 22.24.0
 # Any other major is unsupported. The step directly after a setup-node step
-# must assert the runtime before anything is installed or processed:
+# must assert the runtime before anything is installed or processed, and that
+# assertion must run unconditionally (no if: key, and continue-on-error: must
+# be false):
 #   test "$(node --version)" = "v<pinned>"
 #
 # check_node_pins parses a workflow with a small POSIX awk step-record state
-# machine and prints one finding per problem. The real workflows must pass.
-# Fixtures written into a mktemp directory show that each rule accepts what
-# it should and refuses what it should.
+# machine and prints one finding per problem. The awk program also reports how
+# many setup-node steps it recognised. check_node_pins compares that count with
+# a plain grep of every non-comment line that mentions actions/setup-node@, so
+# a setup-node step the parser cannot see fails closed. Quoted keys and values
+# are accepted. The real workflows must pass. Fixtures written into a mktemp
+# directory show that each rule accepts what it should and refuses what it
+# should.
 
 # SC2016: the workflow fixtures and the awk program are deliberately
 # single-quoted, so `$` must not expand.
@@ -65,6 +71,18 @@ function yaml_value(s,   v, q, rest, close_pos) {
   return trim(v)
 }
 
+# Removes quote characters wrapped around a mapping key. Only the text before
+# the first colon is touched, so quoted values and run commands keep theirs.
+function norm_line(s,   k, head, tail) {
+  k = index(s, ":")
+  if (k == 0) return s
+  head = substr(s, 1, k - 1)
+  tail = substr(s, k)
+  gsub(DQ, "", head)
+  gsub(SQ, "", head)
+  return head tail
+}
+
 function report(msg, ln) {
   printf("%s:%d: %s\n", file, ln, msg)
 }
@@ -106,9 +124,13 @@ function close_step(   exp_run) {
     if (run_cmd != exp_run) {
       report("missing runtime assertion: the step after setup-node must run " exp_run, follow_line)
     }
+    if (cur_if_key || (cur_coe_key && cur_coe != "false")) {
+      report("runtime assertion is conditional (if:/continue-on-error:)", step_line)
+    }
   }
   if (cur_setup) {
     check_setup()
+    setup_count++
   }
   last_setup = cur_setup
   last_nv = cur_setup ? cur_nv : ""
@@ -123,6 +145,9 @@ function start_step(ln) {
   cur_setup = 0
   cur_nv = ""
   cur_nvf = ""
+  cur_if_key = 0
+  cur_coe_key = 0
+  cur_coe = ""
   run_cmd = ""
   run_done = 0
   blk_set = 0
@@ -147,25 +172,37 @@ function close_list() {
 }
 
 # Captures the keys of one step from a line (comments were already dropped).
-function process_key(raw,   line, v, col) {
+function process_key(raw,   nl, line, v, col) {
   if (!in_step) return
-  line = raw
-  if (line ~ /^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]*actions\/setup-node@/) {
-    cur_setup = 1
+  nl = norm_line(raw)
+  line = nl
+  if (line ~ /^[[:space:]]*(-[[:space:]]+)?uses:/) {
+    sub(/^[[:space:]]*(-[[:space:]]+)?uses:/, "", line)
+    if (yaml_value(line) ~ /^actions\/setup-node@/) cur_setup = 1
   }
-  line = raw
+  line = nl
   if (line ~ /^[[:space:]]*(-[[:space:]]+)?node-version:/) {
     sub(/^[[:space:]]*(-[[:space:]]+)?node-version:/, "", line)
     cur_nv = yaml_value(line)
   }
-  line = raw
+  line = nl
   if (line ~ /^[[:space:]]*(-[[:space:]]+)?node-version-file:/) {
     sub(/^[[:space:]]*(-[[:space:]]+)?node-version-file:/, "", line)
     cur_nvf = yaml_value(line)
   }
-  line = raw
+  line = nl
+  if (line ~ /^[[:space:]]*(-[[:space:]]+)?if:/) {
+    cur_if_key = 1
+  }
+  line = nl
+  if (line ~ /^[[:space:]]*(-[[:space:]]+)?continue-on-error:/) {
+    sub(/^[[:space:]]*(-[[:space:]]+)?continue-on-error:/, "", line)
+    cur_coe_key = 1
+    cur_coe = yaml_value(line)
+  }
+  line = nl
   if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:/) {
-    col = index(raw, "run:") - 1
+    col = index(nl, "run:") - 1
     sub(/^[[:space:]]*(-[[:space:]]+)?run:/, "", line)
     v = trim(line)
     if (v ~ /^[|>][-+0-9]*$/) {
@@ -205,7 +242,7 @@ function block_line(raw,   t) {
     in_block = 0
   }
   if (raw ~ /^[[:space:]]*$/) next
-  if (raw ~ /^[[:space:]]*steps:[[:space:]]*$/) {
+  if (raw ~ /^[[:space:]]*steps:[[:space:]]*(#.*)?$/) {
     if (in_steps) close_list()
     in_steps = 1
     steps_col = indent_of(raw)
@@ -225,24 +262,39 @@ function block_line(raw,   t) {
 
 END {
   if (in_steps) close_list()
+  printf("@@setup-node-steps %d\n", setup_count)
 }
 '
 
 # check_node_pins <workflow-file>
 # Prints one finding per problem, prefixed with the file name. Returns 1 if
-# there is any finding, 0 otherwise.
+# there is any finding, 0 otherwise. The awk trailer line that carries the
+# recognised setup-node step count is stripped before printing. If the grep
+# count of setup-node lines differs from that parsed count, a finding is added.
 check_node_pins() {
-  local wf="$1" findings
+  local wf="$1" findings parsed mentioned rc bad=0
   if [[ ! -r "$wf" ]]; then
     printf '%s: unreadable workflow file\n' "$wf"
     return 1
   fi
   findings="$(awk -v file="$wf" "$CHECK_AWK" "$wf")"
-  if [[ -n "$findings" ]]; then
-    printf '%s\n' "$findings"
+  rc=$?
+  if (( rc != 0 )); then
+    printf '%s: awk parser failed (exit %d)\n' "$wf" "$rc"
     return 1
   fi
-  return 0
+  parsed="$(printf '%s\n' "$findings" | sed -n 's/^@@setup-node-steps //p')"
+  findings="$(printf '%s\n' "$findings" | sed '/^@@setup-node-steps /d')"
+  mentioned="$(grep -vE '^[[:space:]]*#' "$wf" | grep -c 'actions/setup-node@')"
+  if [[ -n "$findings" ]]; then
+    printf '%s\n' "$findings"
+    bad=1
+  fi
+  if [[ "$mentioned" != "$parsed" ]]; then
+    printf '%s: setup-node steps not parsed: %s mentioned, %s recognised\n' "$wf" "$mentioned" "$parsed"
+    bad=1
+  fi
+  return "$bad"
 }
 
 # --- real workflows ----------------------------------------------------------
@@ -284,6 +336,13 @@ assert_step() {
     "        run: test \"\$(node --version)\" = \"v$1\""
 }
 
+# Emits an assertion step for version $1 with optional extra key lines $2.
+assert_step_keys() {
+  printf '%s\n' '      - name: Assert Node runtime'
+  if [[ -n "$2" ]]; then printf '%s\n' "$2"; fi
+  printf '%s\n' "        run: test \"\$(node --version)\" = \"v$1\""
+}
+
 TAIL_NPM='      - name: Install markdownlint-cli2
         run: npm install -g markdownlint-cli2'
 
@@ -296,19 +355,54 @@ ASSERT_BLOCK_SET='      - name: Assert Node runtime
           set -euo pipefail
           test "$(node --version)" = "v26.15.1"'
 
+ASSERT_COMMENTED='      - name: Assert Node runtime
+        # run: test "$(node --version)" = "v26.15.1"'
+
+ASSERT_QUOTED_KEYS='      - "name": Assert Node runtime
+        "continue-on-error": false
+        "run": test "$(node --version)" = "v26.15.1"'
+
 SETUP_NAME_FIRST='      - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "26.15.1"'
 
+SETUP_NAME_FIRST_LTS='      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "lts/*"'
+
 SETUP_NVMRC='      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version-file: .nvmrc'
 
-# write_fixture <path> <setup-step> <assert-step> <tail-step>
-# Mirrors the shape of markdown-lint.yml. Empty arguments are left out.
+SETUP_CACHE_ONLY='      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          cache: npm'
+
+SETUP_DQ_USES='      - uses: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+        with:
+          node-version: "26.15.1"'
+
+SETUP_DQ_USES_LTS='      - uses: "actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020"
+        with:
+          node-version: "lts/*"'
+
+SETUP_QUOTED_USES_KEY_LTS='      - "uses": actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "lts/*"'
+
+SETUP_QUOTED_KEYS='      - "uses": actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          "node-version": "26.15.1"'
+
+STEPS_PLAIN='    steps:'
+
+# write_fixture <path> <setup-step> <assert-step> <tail-step> [steps-line]
+# Mirrors the shape of markdown-lint.yml. Empty arguments are left out. The
+# steps line defaults to a plain "steps:" key.
 write_fixture() {
-  local out="$1" setup="$2" assert="$3" tail="$4"
+  local out="$1" setup="$2" assert="$3" tail="$4" steps_line="${5:-$STEPS_PLAIN}"
   {
     cat <<'EOF'
 name: Markdown Lint
@@ -325,7 +419,9 @@ permissions:
 jobs:
   markdownlint:
     runs-on: ubuntu-latest
-    steps:
+EOF
+    printf '%s\n' "$steps_line"
+    cat <<'EOF'
       # actions/checkout@v4
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       # actions/setup-node@v4
@@ -336,11 +432,11 @@ EOF
   } > "$out"
 }
 
-# accept_case <label> <name> <setup> <assert> <tail>
+# accept_case <label> <name> <setup> <assert> <tail> [steps-line]
 accept_case() {
   local label="$1" name="$2" file out rc
   file="${TMP_DIR}/${name}.yml"
-  write_fixture "$file" "$3" "$4" "$5"
+  write_fixture "$file" "$3" "$4" "$5" "${6:-$STEPS_PLAIN}"
   out="$(check_node_pins "$file")"; rc=$?
   if (( rc == 0 )) && [[ -z "$out" ]]; then
     ok "accepts $label"
@@ -381,6 +477,14 @@ accept_case "assertion as run block scalar after set -euo pipefail" accept-block
   "$(setup_step '"26.15.1"')" "$ASSERT_BLOCK_SET" "$TAIL_NPM"
 accept_case "uses: on a line after - name: Set up Node" accept-name-first \
   "$SETUP_NAME_FIRST" "$(assert_step 26.15.1)" "$TAIL_NPM"
+accept_case "steps: with a trailing comment" accept-steps-comment \
+  "$(setup_step '"26.15.1"')" "$(assert_step 26.15.1)" "$TAIL_NPM" '    steps:   # lint'
+accept_case "double-quoted uses value" accept-dq-uses \
+  "$SETUP_DQ_USES" "$(assert_step 26.15.1)" "$TAIL_NPM"
+accept_case "quoted uses and node-version keys with quoted run and name keys" accept-quoted-keys \
+  "$SETUP_QUOTED_KEYS" "$ASSERT_QUOTED_KEYS" "$TAIL_NPM"
+accept_case "assertion with continue-on-error: false" accept-coe-false \
+  "$(setup_step '"26.15.1"')" "$(assert_step_keys 26.15.1 '        continue-on-error: false')" "$TAIL_NPM"
 
 # Refused cases. Each fixture is otherwise valid, so only the probed rule fires.
 refuse_case "floating lts/*" refuse-lts \
@@ -398,13 +502,80 @@ refuse_case "22.23.0 below floor" refuse-22-23-0 \
 refuse_case "20.20.0 unsupported line" refuse-20-20-0 \
   "unsupported Node line" "$(setup_step '"20.20.0"')" "$(assert_step 20.20.0)" "$TAIL_NPM"
 refuse_case "26.15.1 with no assertion step" refuse-no-assert \
-  "missing runtime assertion" "$(setup_step '"26.15.1"')" "" "$TAIL_NPM"
+  "missing runtime assertion: the step after setup-node must run" "$(setup_step '"26.15.1"')" "" "$TAIL_NPM"
 refuse_case "26.15.1 with assertion for v26.15.0" refuse-mismatch \
-  "missing runtime assertion" "$(setup_step '"26.15.1"')" "$(assert_step 26.15.0)" "$TAIL_NPM"
+  "missing runtime assertion: the step after setup-node must run" "$(setup_step '"26.15.1"')" "$(assert_step 26.15.0)" "$TAIL_NPM"
 refuse_case "26.15.1 as the last step" refuse-last-step \
-  "missing runtime assertion" "$(setup_step '"26.15.1"')" "" ""
+  "missing runtime assertion: no step follows the setup-node step" "$(setup_step '"26.15.1"')" "" ""
 refuse_case "node-version-file .nvmrc" refuse-nvmrc \
   "unverifiable node-version-file" "$SETUP_NVMRC" "$(assert_step 26.15.1)" "$TAIL_NPM"
+refuse_case "setup-node with cache but no node-version" refuse-cache-only \
+  "missing node-version" "$SETUP_CACHE_ONLY" "$(assert_step 26.15.1)" "$TAIL_NPM"
+refuse_case "lts/* in double-quoted uses value" refuse-dq-uses-lts \
+  "floating node-version" "$SETUP_DQ_USES_LTS" "$(assert_step 'lts/*')" "$TAIL_NPM"
+refuse_case "lts/* with quoted \"uses\" key" refuse-quoted-uses-key-lts \
+  "floating node-version" "$SETUP_QUOTED_USES_KEY_LTS" "$(assert_step 'lts/*')" "$TAIL_NPM"
+refuse_case "name-first layout with lts/*" refuse-name-first-lts \
+  "floating node-version" "$SETUP_NAME_FIRST_LTS" "$(assert_step 'lts/*')" "$TAIL_NPM"
+refuse_case "name-first 26.15.1 with no assertion step" refuse-name-first-no-assert \
+  "missing runtime assertion: the step after setup-node must run" "$SETUP_NAME_FIRST" "" "$TAIL_NPM"
+refuse_case "assertion step with if: false" refuse-if-false \
+  "runtime assertion is conditional (if:/continue-on-error:)" "$(setup_step '"26.15.1"')" \
+  "$(assert_step_keys 26.15.1 '        if: false')" "$TAIL_NPM"
+refuse_case "assertion step with if: always()" refuse-if-always \
+  "runtime assertion is conditional (if:/continue-on-error:)" "$(setup_step '"26.15.1"')" \
+  "$(assert_step_keys 26.15.1 '        if: always()')" "$TAIL_NPM"
+refuse_case "assertion step with continue-on-error: true" refuse-coe-true \
+  "runtime assertion is conditional (if:/continue-on-error:)" "$(setup_step '"26.15.1"')" \
+  "$(assert_step_keys 26.15.1 '        continue-on-error: true')" "$TAIL_NPM"
+refuse_case "assertion run line commented out" refuse-assert-commented \
+  "missing runtime assertion: the step after setup-node must run" "$(setup_step '"26.15.1"')" \
+  "$ASSERT_COMMENTED" "$TAIL_NPM"
+
+# Setup-node step under flow-style steps: the parser cannot see it, so the
+# grep count and the parsed count disagree and the cross-check refuses.
+FLOW_FIXTURE="${TMP_DIR}/refuse-flow-steps.yml"
+cat > "$FLOW_FIXTURE" <<'EOF'
+name: Markdown Lint
+on: [push]
+jobs:
+  markdownlint:
+    runs-on: ubuntu-latest
+    steps: [{uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020, with: {node-version: "26.15.1"}}]
+EOF
+out="$(check_node_pins "$FLOW_FIXTURE")"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"setup-node steps not parsed: 1 mentioned, 0 recognised"* ]]; then
+  ok "refuses setup-node under flow-style steps (count cross-check)"
+else
+  fail "refuses setup-node under flow-style steps (expected finding: setup-node steps not parsed: 1 mentioned, 0 recognised)"
+  [[ -n "$out" ]] && printf '%s\n' "$out" | sed 's/^/        /'
+fi
+
+# An awk failure must be reported, not read as an empty set of findings. A fake
+# awk that exits 3 is put first on PATH for this one call.
+AWK_FAIL_BIN="${TMP_DIR}/fakebin"
+mkdir -p "$AWK_FAIL_BIN"
+printf '#!/bin/sh\nexit 3\n' > "${AWK_FAIL_BIN}/awk"
+chmod +x "${AWK_FAIL_BIN}/awk"
+AWK_FAIL_FILE="${TMP_DIR}/refuse-awk-failure.yml"
+write_fixture "$AWK_FAIL_FILE" "$(setup_step '"26.15.1"')" "$(assert_step 26.15.1)" "$TAIL_NPM"
+out="$(PATH="${AWK_FAIL_BIN}:$PATH" check_node_pins "$AWK_FAIL_FILE")"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"awk parser failed (exit 3)"* ]]; then
+  ok "refuses when the awk parser fails (exit 3)"
+else
+  fail "refuses when the awk parser fails (expected finding: awk parser failed (exit 3))"
+  [[ -n "$out" ]] && printf '%s\n' "$out" | sed 's/^/        /'
+fi
+
+# A workflow path that does not exist must be refused, not skipped.
+MISSING_FILE="${TMP_DIR}/does-not-exist.yml"
+out="$(check_node_pins "$MISSING_FILE")"; rc=$?
+if (( rc == 1 )) && [[ "$out" == *"unreadable workflow file"* ]]; then
+  ok "refuses an unreadable workflow path"
+else
+  fail "refuses an unreadable workflow path (expected finding: unreadable workflow file)"
+  [[ -n "$out" ]] && printf '%s\n' "$out" | sed 's/^/        /'
+fi
 
 # --- summary -----------------------------------------------------------------
 echo
