@@ -4,11 +4,18 @@
 # Every actions/setup-node step must pin an exact Node release, and that
 # release must sit at or above the patched floor for its line:
 #   26 -> 26.15.1, 24 -> 24.24.0, 22 -> 22.24.0
-# Any other major is unsupported. The step directly after a setup-node step
-# must assert the runtime before anything is installed or processed, and that
-# assertion must run unconditionally (no if: key, and continue-on-error: must
-# be false):
+# Any other major is unsupported. The step directly after a setup-node step is
+# the runtime assertion, and it must assert the runtime before anything is
+# installed or processed. Its run content is every non-blank line indented
+# deeper than its run: key (the inline value plus any plain-scalar continuation,
+# or the lines of a literal block). That content must be exactly one command:
 #   test "$(node --version)" = "v<pinned>"
+# optionally preceded by one "set -euo pipefail" line in a literal run: |
+# block. Anything else is refused, including extra lines before or after the
+# test, an inline continuation, and a folded run: >, >- or >+ (refused outright,
+# since YAML folds its lines into one command). The assertion must also run
+# unconditionally: no if: key, continue-on-error: must be false, and there must
+# be no shell: key (the default bash shell runs with -e).
 #
 # check_node_pins parses a workflow with a small POSIX awk step-record state
 # machine and prints one finding per problem. The awk program also reports how
@@ -118,14 +125,27 @@ function check_setup(   p, f, fl, maj, below) {
 
 # Finishes the current step. Its run command is complete by now, so this is
 # where the assertion owed by the previous setup-node step is checked.
-function close_step(   exp_run) {
+function close_step(   exp_run, present, i, structure_ok) {
   if (follows && follow_nv != "") {
     exp_run = "test \"$(node --version)\" = \"v" follow_nv "\""
-    if (run_cmd != exp_run) {
-      report("missing runtime assertion: the step after setup-node must run " exp_run, follow_line)
+    if (cur_shell_key) {
+      report("runtime assertion step overrides shell:", step_line)
     }
     if (cur_if_key || (cur_coe_key && cur_coe != "false")) {
       report("runtime assertion is conditional (if:/continue-on-error:)", step_line)
+    }
+    # Only the assertion, optionally after one set -euo pipefail line in a
+    # literal block. A folded block is never accepted.
+    structure_ok = !run_folded && (run_n <= 1 || (run_block && run_n == 2 && rl[1] == "set -euo pipefail"))
+    if (!structure_ok) {
+      report("runtime assertion step must run only the assertion", step_line)
+    }
+    present = 0
+    for (i = 1; i <= run_n; i++) {
+      if (rl[i] == exp_run) present = 1
+    }
+    if (!present) {
+      report("missing runtime assertion: the step after setup-node must run " exp_run, follow_line)
     }
   }
   if (cur_setup) {
@@ -148,10 +168,12 @@ function start_step(ln) {
   cur_if_key = 0
   cur_coe_key = 0
   cur_coe = ""
-  run_cmd = ""
-  run_done = 0
-  blk_set = 0
-  in_block = 0
+  cur_shell_key = 0
+  run_n = 0
+  split("", rl)
+  run_block = 0
+  run_folded = 0
+  in_run = 0
   follows = last_setup
   follow_nv = last_nv
   follow_line = last_line
@@ -201,46 +223,44 @@ function process_key(raw,   nl, line, v, col) {
     cur_coe = yaml_value(line)
   }
   line = nl
+  if (line ~ /^[[:space:]]*(-[[:space:]]+)?shell:/) {
+    cur_shell_key = 1
+  }
+  line = nl
   if (line ~ /^[[:space:]]*(-[[:space:]]+)?run:/) {
     col = index(nl, "run:") - 1
     sub(/^[[:space:]]*(-[[:space:]]+)?run:/, "", line)
     v = trim(line)
-    if (v ~ /^[|>][-+0-9]*$/) {
-      in_block = 1
-      block_col = col
-    } else if (!run_done) {
-      run_cmd = v
-      run_done = 1
+    in_run = 1
+    run_col = col
+    if (v ~ /^[|][-+0-9]*$/) {
+      run_block = 1
+    } else if (v ~ /^[>][-+0-9]*$/) {
+      run_folded = 1
+    } else {
+      run_add(v)
     }
   }
 }
 
-# One content line of a block scalar run command. The first non-blank line is
-# the command, except that a leading "set -euo pipefail" is skipped.
-function block_line(raw,   t) {
-  t = trim(raw)
+# Adds one non-blank line of run content. Blank lines are not content.
+function run_add(t) {
   if (t == "") return
-  if (!run_done) {
-    if (t == "set -euo pipefail" && !blk_set) {
-      blk_set = 1
-      return
-    }
-    run_cmd = t
-    run_done = 1
-  }
+  run_n++
+  rl[run_n] = t
 }
 
 {
   raw = $0
-  if (raw ~ /^[[:space:]]*#/) next
-  if (in_block) {
+  if (in_run) {
     if (raw ~ /^[[:space:]]*$/) next
-    if (indent_of(raw) > block_col) {
-      block_line(raw)
+    if (indent_of(raw) > run_col) {
+      run_add(trim(raw))
       next
     }
-    in_block = 0
+    in_run = 0
   }
+  if (raw ~ /^[[:space:]]*#/) next
   if (raw ~ /^[[:space:]]*$/) next
   if (raw ~ /^[[:space:]]*steps:[[:space:]]*(#.*)?$/) {
     if (in_steps) close_list()
@@ -361,6 +381,35 @@ ASSERT_COMMENTED='      - name: Assert Node runtime
 ASSERT_QUOTED_KEYS='      - "name": Assert Node runtime
         "continue-on-error": false
         "run": test "$(node --version)" = "v26.15.1"'
+
+# Assertion steps that run more than the assertion, or that override the shell.
+ASSERT_FOLDED_EXTRA='      - name: Assert Node runtime
+        run: >
+          test "$(node --version)" = "v26.15.1"
+          || true'
+
+ASSERT_FOLDED_ONLY='      - name: Assert Node runtime
+        run: >
+          test "$(node --version)" = "v26.15.1"'
+
+ASSERT_INLINE_CONT='      - name: Assert Node runtime
+        run: test "$(node --version)" = "v26.15.1"
+          || true'
+
+ASSERT_BLOCK_TRUE='      - name: Assert Node runtime
+        run: |
+          test "$(node --version)" = "v26.15.1"
+          true'
+
+ASSERT_BLOCK_ECHO='      - name: Assert Node runtime
+        run: |
+          echo start
+          test "$(node --version)" = "v26.15.1"'
+
+ASSERT_BLOCK_SHELL='      - name: Assert Node runtime
+        shell: bash {0}
+        run: |
+          test "$(node --version)" = "v26.15.1"'
 
 SETUP_NAME_FIRST='      - name: Set up Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -531,6 +580,18 @@ refuse_case "assertion step with continue-on-error: true" refuse-coe-true \
 refuse_case "assertion run line commented out" refuse-assert-commented \
   "missing runtime assertion: the step after setup-node must run" "$(setup_step '"26.15.1"')" \
   "$ASSERT_COMMENTED" "$TAIL_NPM"
+refuse_case "folded run: > with the test line and || true" refuse-folded-extra \
+  "runtime assertion step must run only the assertion" "$(setup_step '"26.15.1"')" "$ASSERT_FOLDED_EXTRA" "$TAIL_NPM"
+refuse_case "folded run: > with only the test line" refuse-folded-only \
+  "runtime assertion step must run only the assertion" "$(setup_step '"26.15.1"')" "$ASSERT_FOLDED_ONLY" "$TAIL_NPM"
+refuse_case "inline run with a deeper-indented || true continuation" refuse-inline-continuation \
+  "runtime assertion step must run only the assertion" "$(setup_step '"26.15.1"')" "$ASSERT_INLINE_CONT" "$TAIL_NPM"
+refuse_case "run: | block with the test line then true" refuse-block-trailing \
+  "runtime assertion step must run only the assertion" "$(setup_step '"26.15.1"')" "$ASSERT_BLOCK_TRUE" "$TAIL_NPM"
+refuse_case "run: | block with echo start before the test line" refuse-block-leading \
+  "runtime assertion step must run only the assertion" "$(setup_step '"26.15.1"')" "$ASSERT_BLOCK_ECHO" "$TAIL_NPM"
+refuse_case "assertion step with shell: bash {0}" refuse-shell-override \
+  "runtime assertion step overrides shell:" "$(setup_step '"26.15.1"')" "$ASSERT_BLOCK_SHELL" "$TAIL_NPM"
 
 # Setup-node step under flow-style steps: the parser cannot see it, so the
 # grep count and the parsed count disagree and the cross-check refuses.
