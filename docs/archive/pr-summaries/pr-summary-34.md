@@ -8,7 +8,7 @@
 - It adds an `Assert Node runtime` step directly after setup-node, running `test "$(node --version)" = "v26.15.1"`. A different runtime fails the job before `npm install` or lint runs.
 - It adds `tests/node_runtime_pin_test.sh`, which validates every `actions/setup-node` step in the workflows, and wires it into `./quality.sh`.
 
-The code is complete. CI on this PR has not run yet, so criterion 3 stays open as merge verification only. Part of #34.
+The code is complete. Every PR job was reproduced locally with no failure, but CI on this PR has not run yet, so criterion 3 stays open as merge verification only. Part of #34.
 
 ## Spec
 
@@ -67,7 +67,7 @@ flowchart LR
 
 - **met** — Every Node selection named above is an exact release at or above its line's patched floor. — evidence: `.github/workflows/markdown-lint.yml` line 21 (`node-version: "26.15.1"`); `tests/node_runtime_pin_test.sh` real-workflow check — reviewer: met
 - **met** — The job fails if the effective Node differs from the pin, before any input is processed. — evidence: `.github/workflows/markdown-lint.yml` lines 22-23 (`Assert Node runtime`, before `npm install`); `tests/node_runtime_pin_test.sh` refusal fixtures for a missing, mismatched, conditional or neutralised assertion — reviewer: met
-- **partial** — CI on the PR passes, with no check weakened or removed. — evidence: the diff removes no step or check; `tests/node_runtime_pin_test.sh` passes locally — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
+- **partial** — CI on the PR passes, with no check weakened or removed. — evidence: the diff removes no workflow step, job, trigger, permission or `quality.sh` check; every PR job reproduced locally on the head with no failure (see Test Plan, "Local CI reproduction") — reviewer: partial — reason: no PR exists yet, so no PR CI run exists, and the markdown job ran locally on Node v24.24.0 because the 26.15.1 binary download was blocked — remaining: merge-verification-only
 - **unrequested** — `tests/node_runtime_pin_test.sh`, the workflow validator for the new pin and assertion rule — reviewer: unrequested — reason: the guidelines require a workflow behaviour change to extend the repository's workflow validator, with positive and negative tests
 - **unrequested** — `quality.sh` registers the new test in the `bash -n` list and the test run — reviewer: unrequested — reason: wires the validator in the same way as every other `tests/*_test.sh`
 - **unrequested** — `README.md` gets a test-table row and an updated `markdown-lint.yml` row — reviewer: unrequested — reason: "A Code Change Owes a Docs Change" applies, because the diff adds a test to the listed suite and changes what the workflow enforces
@@ -103,6 +103,12 @@ flowchart LR
 
   They are tracked in #35. No CI workflow runs `quality.sh`.
 - **Portability limit.** The awk parser was run under mawk only, because no BWK awk is installed on this host. It uses POSIX awk features only.
-- **Not done:** the PR's CI result is not yet observed, and BWK/macOS awk was not exercised.
+- **Local CI reproduction at the final head.** All five workflows run only on `pull_request`, and this pass may not open the PR, so `gh run list` shows no runs for this branch. Each job was reproduced locally instead:
+  - **Markdown Lint.** `npm install -g markdownlint-cli2` (v0.25.0, the same unpinned install CI runs), then `markdownlint-cli2`: 0 issues in 15 files. This ran on Node v24.24.0. Both the nodejs.org and the `actions/node-versions` downloads of 26.15.1 returned HTTP 403 in this sandbox. 26.15.1 is listed in the `actions/node-versions` manifest that setup-node resolves from. The assertion step under `bash -e` exits 1 on v24.24.0 and 0 when `node` reports v26.15.1.
+  - **ShellCheck.** `shellcheck -S warning` over all 22 shell scripts: clean.
+  - **Gitleaks** 8.30.1. `gitleaks dir .` and `gitleaks git` over the merge base to head (4 commits): no leaks.
+  - **Semgrep** `p/default`. It reports 3 `github-actions-mutable-action-tag` findings, in `dependency-review.yml` and `semgrep.yml`. The same 3 findings appear on `origin/Develop`, and neither file is in this diff. The PR #32 Semgrep run passed with them, because CI's `semgrep ci` is diff-aware.
+  - **Dependency Review.** The diff has no dependency manifest.
+- **Not done:** the PR's CI result is not yet observed, Node 26.15.1 itself was not run, and BWK/macOS awk was not exercised.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
