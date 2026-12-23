@@ -480,6 +480,7 @@ bash tests/per_user_password_test.sh < /dev/null
 | `shellcheck_workflow_test.sh` | CI ShellCheck workflow shape |
 | `readme_documentation_test.sh` | This documentation contract (issue #27) |
 | `node_runtime_pin_test.sh` | Exact patched Node pin and runtime assertion on every `actions/setup-node` step (issue #34) |
+| `markdown_lint_workflow_test.sh` | `set -euo pipefail` on every multi-line workflow `run:` block; credential, milestone-branch and install pins in `markdown-lint.yml` (issue #36) |
 
 ### Continuous integration
 
@@ -490,7 +491,7 @@ commit SHA so a hijacked tag cannot exfiltrate CI secrets.
 | Workflow | Enforces |
 | --- | --- |
 | `shellcheck.yml` | ShellCheck warning-level lint over every shell script |
-| `markdown-lint.yml` | `markdownlint-cli2` on Markdown sources, on Node 26.15.1 asserted before anything is installed |
+| `markdown-lint.yml` | `markdownlint-cli2` 0.25.0 on Markdown sources, on Node 26.15.1 asserted before anything is installed |
 | `gitleaks.yml` | Secret detection in the PR diff |
 | `semgrep.yml` | Static analysis for common security anti-patterns |
 | `dependency-review.yml` | Vulnerable-dependency review for the PR |
