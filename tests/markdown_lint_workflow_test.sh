@@ -334,6 +334,13 @@ MSG_PERSIST="checkout persists credentials"
 MSG_MILESTONE="pull_request filter does not cover milestone branches"
 MSG_NPM="npm install is not pinned to an exact version"
 
+# Read from the workflow, so a version bump needs no edit here.
+MD_SPEC="$(sed -n 's/^ *run: npm install -g \(markdownlint-cli2@[0-9.]*\)$/\1/p' "$MD_WORKFLOW")"
+if [[ ! "$MD_SPEC" =~ ^markdownlint-cli2@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  fail "one exact markdownlint-cli2 install found in the workflow (got: '$MD_SPEC')"
+fi
+MD_VERSION="${MD_SPEC#*@}"
+
 mutation_case "strict: set -euo pipefail line removed" check_strict_mode \
   $'          set -euo pipefail\n' '' "$MSG_STRICT"
 mutation_case "strict: line replaced by set -e" check_strict_mode \
@@ -353,23 +360,23 @@ mutation_case "milestone pattern removed" check_markdown_lint \
 mutation_case "milestone pattern changed to release/**" check_markdown_lint \
   '"milestone/**"' '"release/**"' "$MSG_MILESTONE"
 mutation_case "markdownlint-cli2 version removed from install" check_markdown_lint \
-  'markdownlint-cli2@0.25.0' 'markdownlint-cli2' "$MSG_NPM"
+  "$MD_SPEC" 'markdownlint-cli2' "$MSG_NPM"
 mutation_case "markdownlint-cli2@latest" check_markdown_lint \
-  'markdownlint-cli2@0.25.0' 'markdownlint-cli2@latest' "$MSG_NPM"
-mutation_case "markdownlint-cli2 range @^0.25.0" check_markdown_lint \
-  'markdownlint-cli2@0.25.0' 'markdownlint-cli2@^0.25.0' "$MSG_NPM"
+  "$MD_SPEC" 'markdownlint-cli2@latest' "$MSG_NPM"
+mutation_case "markdownlint-cli2 caret range" check_markdown_lint \
+  "$MD_SPEC" "markdownlint-cli2@^${MD_VERSION}" "$MSG_NPM"
 mutation_case "install split over a continuation line in a run: | block" check_markdown_lint \
-  'run: npm install -g markdownlint-cli2@0.25.0' \
-  $'run: |\n          npm install -g\n            markdownlint-cli2@0.25.0' "$MSG_NPM"
+  "run: npm install -g ${MD_SPEC}" \
+  $'run: |\n          npm install -g\n            '"$MD_SPEC" "$MSG_NPM"
 mutation_case "second unpinned npm install step added" check_markdown_lint \
   '      - name: Run markdownlint-cli2' \
   $'      - name: Install extra tool\n        run: npm install -g other-tool\n      - name: Run markdownlint-cli2' "$MSG_NPM"
 mutation_case "checkout step missing" check_markdown_lint \
-  'actions/checkout@34e' 'actions/cache@34e' "no checkout step found"
+  'uses: actions/checkout@' 'uses: actions/cache@' "no checkout step found"
 mutation_case "pull_request trigger missing" check_markdown_lint \
   $'  pull_request:\n' $'  pull_request_target:\n' "$MSG_MILESTONE"
 mutation_case "markdownlint-cli2 install missing" check_markdown_lint \
-  'npm install -g markdownlint-cli2@0.25.0' 'true' "no pinned markdownlint-cli2 install found"
+  "npm install -g ${MD_SPEC}" 'true' "no pinned markdownlint-cli2 install found"
 
 # --- standalone fixtures for check_strict_mode -------------------------------
 cat > "${TMP_DIR}/refuse-plain-continued.yml" <<'EOF'
