@@ -97,7 +97,9 @@ else
   PWFILE="$GRQ_PASSWORD_DIR/rocket.secret"
   if [[ -f "$PWFILE" ]]; then
     ok "per-user password file is created on disk"
-    PERM=$(stat -f '%Lp' "$PWFILE" 2>/dev/null || stat -c '%a' "$PWFILE" 2>/dev/null)
+    # GNU first: GNU `stat -f` prints filesystem status to stdout before it
+    # fails, while BSD `stat -c` fails without printing.
+    PERM=$(stat -c '%a' "$PWFILE" 2>/dev/null || stat -f '%Lp' "$PWFILE" 2>/dev/null)
     assert_eq "$PERM" "600" "per-user password file is mode 600"
   else
     fail "per-user password file is created on disk"

@@ -113,6 +113,17 @@ case "$escaped" in
   *)             ok   "xml_escape neutralises injection sequences" ;;
 esac
 
+# macOS ships bash 3.2, which keeps a backslash in a double-quoted replacement,
+# so `\&lt;` would render as `\&lt;` there. BASH_COMPAT plus the option switched
+# off gives those semantics on a newer bash; an old bash has them natively.
+legacy_out="$(BASH_COMPAT=3.2 bash -c '
+  shopt -u patsub_replacement 2>/dev/null
+  source "$1"
+  xml_escape "$2"
+' _ "${REPO_DIR}/lib/input_validation.sh" "<a & \"b\" it's>")"
+assert_eq "$legacy_out" '&lt;a &amp; &quot;b&quot; it&apos;s&gt;' \
+  "xml_escape escapes every character under bash 3.2 replacement semantics"
+
 # --- Integration: add-user.sh exits non-zero on bad USERNAME ---------------
 # We cannot run the whole script (it calls sudo, sysadminctl, etc.), but we
 # CAN check that the early-validation guard fires before any privileged work

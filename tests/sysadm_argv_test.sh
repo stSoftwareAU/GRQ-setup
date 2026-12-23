@@ -17,8 +17,9 @@
 #      and not the actual password.
 #
 # The functional check requires /usr/bin/expect, which ships with macOS
-# but may not be present on Linux CI runners. The test soft-skips with a
-# logged note when expect is missing — the static checks still run.
+# but may not be present on Linux CI runners. The test soft-skips that
+# check with a logged note when expect is missing. The static checks and
+# the password-file mode check still run without expect.
 
 set -uo pipefail
 
@@ -129,6 +130,21 @@ if [[ ! -f "$HELPER" ]]; then
   fi
   exit 0
 fi
+
+# The mode guard runs before the expect lookup, so it is testable everywhere:
+# with expect pointed at a missing path, a 0600 file must get past the guard
+# and stop at the expect error, while a 0644 file must stop at the guard.
+MODE_TMP=$(mktemp -d)
+printf 'secret' > "$MODE_TMP/secret"
+for mode_case in "600|is required to set passwords" "644|must be mode 0600 (got 644)"; do
+  chmod "${mode_case%%|*}" "$MODE_TMP/secret"
+  GRQ_SYSADM_TEST=1 GRQ_SYSADM_EXPECT="$MODE_TMP/no-expect" \
+    "$HELPER" --password-file "$MODE_TMP/secret" reset bob admin \
+    >/dev/null 2>"$MODE_TMP/err"
+  assert_contains "$MODE_TMP/err" "${mode_case#*|}" \
+    "grq_sysadm.sh mode guard handles a ${mode_case%%|*} password file"
+done
+rm -rf "$MODE_TMP"
 
 if ! command -v expect >/dev/null 2>&1; then
   skip "functional helper test" "/usr/bin/expect not installed"
