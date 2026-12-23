@@ -77,7 +77,9 @@ shift 2
 
 # Reject anything that is not strictly 0600 — a permissive password file
 # is a separate-but-related leak.
-PERM=$(stat -f '%Lp' "$PWFILE" 2>/dev/null || stat -c '%a' "$PWFILE" 2>/dev/null || echo "")
+# GNU first: GNU `stat -f` prints filesystem status to stdout before it fails,
+# while BSD `stat -c` fails without printing.
+PERM=$(stat -c '%a' "$PWFILE" 2>/dev/null || stat -f '%Lp' "$PWFILE" 2>/dev/null || echo "")
 case "$PERM" in
   600|0600) : ;;
   *) die "ERROR: password file $PWFILE must be mode 0600 (got $PERM)" ;;
