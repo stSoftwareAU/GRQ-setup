@@ -60,12 +60,16 @@ validate_node_number() {
 # in that order — ampersand FIRST so that later substitutions never
 # re-escape an already-escaped sequence (e.g. avoiding &amp;lt; from
 # escaping the & in &lt;). Suitable for plist <string> bodies.
-xml_escape() {
-  local s="${1-}"
+xml_escape() (
+  # bash 5.2+ expands & in a replacement to the matched text. Switch that off,
+  # in a subshell so the caller's setting is kept. Writing \& instead would
+  # leave a stray backslash on macOS's bash 3.2.
+  shopt -u patsub_replacement 2>/dev/null || true
+  s="${1-}"
   s="${s//&/&amp;}"
   s="${s//</&lt;}"
   s="${s//>/&gt;}"
   s="${s//\"/&quot;}"
   s="${s//\'/&apos;}"
   printf '%s' "$s"
-}
+)
