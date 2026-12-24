@@ -57,3 +57,12 @@ This is a CI-only change with no UI.
   - It had one false positive, a job output named `image` in another repository.
 - **Full gate, `./quality.sh < /dev/null`: passed.**
 - **Not checked:** the changed workflows have not run on GitHub yet, and the test has not been run on macOS.
+
+### PR #42 review follow-up
+
+- **Approval of #40:** the review of `5063e1c6b` asked for a trusted person to
+  approve the issue. `work-on` was added to #40 from the `nleck` account on
+  24 December 2026, with the account holder's approval. No code or test changed
+  in this update.
+- **The changed workflows**, listed above as not yet run on GitHub: they ran at that
+  commit, and all seven checks passed.
