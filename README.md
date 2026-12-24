@@ -478,6 +478,7 @@ bash tests/per_user_password_test.sh < /dev/null
 | `install_uv_test.sh` | Pinned uv install and its block in every per-user `~/setup.sh` |
 | `heredoc_render_test.sh` | Heredoc-driven config rendering |
 | `shellcheck_workflow_test.sh` | CI ShellCheck workflow shape |
+| `quality_workflow_test.sh` | CI quality-gate workflow shape; `quality.sh` runs every test file and fails when one fails (issue #41) |
 | `readme_documentation_test.sh` | This documentation contract (issue #27) |
 | `node_runtime_pin_test.sh` | Exact patched Node pin and runtime assertion on every `actions/setup-node` step (issue #34) |
 | `markdown_lint_workflow_test.sh` | Every workflow: `set -euo pipefail` on multi-line `run:` blocks, action and image pins, checkout credentials, milestone branches, no Semgrep token; plus the markdownlint-cli2 install pin in `markdown-lint.yml` (issues #36, #40) |
@@ -492,14 +493,19 @@ container image is pinned to a sha256 digest. Branch filters list
 
 | Workflow | Enforces |
 | --- | --- |
+| `quality.yml` | `./quality.sh`: the `bash -n` checks, ShellCheck errors and every test under `tests/` |
 | `shellcheck.yml` | ShellCheck warning-level lint over every shell script |
 | `markdown-lint.yml` | `markdownlint-cli2` 0.25.0 on Markdown sources, on Node 26.15.1 asserted before anything is installed |
 | `gitleaks.yml` | Secret detection in the PR diff |
 | `semgrep.yml` | Static analysis via `semgrep ci` with the `p/default` rules |
 | `dependency-review.yml` | Vulnerable-dependency review for the PR |
 
-The local `./quality.sh` is intentionally a strict subset of CI —
-if it passes locally, CI should pass too.
+`quality.yml` runs this same `./quality.sh`, so a failing test fails the
+pull request check. That job does not install `markdownlint-cli2`, so the
+gate skips it there and `markdown-lint.yml` runs it instead. Secret,
+static-analysis and dependency scans run only in CI. If the local gate
+passes with both optional linters installed, the shell, Markdown and test
+checks should pass in CI too.
 
 ```mermaid
 flowchart LR
@@ -507,12 +513,13 @@ flowchart LR
     Q --> S[bash -n + shellcheck + markdownlint + tests/]
     S -->|all green| Push[git push]
     Push --> CI[GitHub Actions]
+    CI --> QG[quality.yml]
     CI --> SC[shellcheck.yml]
     CI --> ML[markdown-lint.yml]
     CI --> GL[gitleaks.yml]
     CI --> SG[semgrep.yml]
     CI --> DR[dependency-review.yml]
-    SC & ML & GL & SG & DR -->|all green| Merge[Merge to Develop]
+    QG & SC & ML & GL & SG & DR -->|all green| Merge[Merge to Develop]
 ```
 
 ### PR summary archive

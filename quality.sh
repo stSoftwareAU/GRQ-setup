@@ -1,5 +1,6 @@
 #!/bin/bash
-# Local quality gate: bash syntax check, optional shellcheck, markdownlint, and tests.
+# Quality gate, run locally and in CI (.github/workflows/quality.yml): bash
+# syntax check, optional shellcheck, markdownlint, and tests.
 # Stdin is redirected from /dev/null at every step so the gate cannot hang on
 # an unattended worker.
 
@@ -18,7 +19,7 @@ for f in \
     MacOS/setup.sh MacOS/add-user.sh \
     Ubuntu/setup.sh \
     lib/verify_installer.sh lib/pinned_versions.sh lib/install_uv.sh lib/per_user_password.sh lib/grq_sysadm.sh lib/input_validation.sh \
-    tests/install_uv_test.sh tests/verify_installer_test.sh tests/generated_user_setup_test.sh tests/heredoc_render_test.sh tests/ssh_tofu_test.sh tests/per_user_password_test.sh tests/sysadm_argv_test.sh tests/input_validation_test.sh tests/shellcheck_workflow_test.sh tests/readme_documentation_test.sh tests/deno_version_pin_test.sh tests/node_runtime_pin_test.sh tests/markdown_lint_workflow_test.sh \
+    tests/install_uv_test.sh tests/verify_installer_test.sh tests/generated_user_setup_test.sh tests/heredoc_render_test.sh tests/ssh_tofu_test.sh tests/per_user_password_test.sh tests/sysadm_argv_test.sh tests/input_validation_test.sh tests/shellcheck_workflow_test.sh tests/readme_documentation_test.sh tests/deno_version_pin_test.sh tests/node_runtime_pin_test.sh tests/markdown_lint_workflow_test.sh tests/quality_workflow_test.sh \
     quality.sh; do
   if [[ -f "$f" ]]; then
     if ! bash -n "$f" < /dev/null; then
@@ -113,6 +114,11 @@ fi
 note "tests/markdown_lint_workflow_test.sh"
 if ! bash tests/markdown_lint_workflow_test.sh < /dev/null; then
   fail "markdown_lint_workflow_test.sh"
+fi
+
+note "tests/quality_workflow_test.sh"
+if ! bash tests/quality_workflow_test.sh < /dev/null; then
+  fail "quality_workflow_test.sh"
 fi
 
 if (( RC == 0 )); then
