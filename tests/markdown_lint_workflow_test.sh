@@ -185,7 +185,7 @@ CHECK_HARDENING_AWK='
 BEGIN {
   SQ = sprintf("%c", 39)
   DQ = sprintf("%c", 34)
-  CO_RE = "uses: *[" DQ SQ "]?actions/checkout@"
+  CO_RE = "uses[" DQ SQ "]? *: *[" DQ SQ "]?actions/checkout@"
   PERSIST_RE = "^ *(- +)?persist-credentials: false *$"
   BRANCHES = "    branches: [" DQ "*" DQ ", " DQ "milestone/**" DQ "]"
   USES_KEY_RE = "^ *(- +)*[" DQ SQ "]?uses[" DQ SQ "]? *:( |$)"
@@ -312,7 +312,9 @@ function check_pr_line(line, ind) {
     report(NR, "SEMGREP_APP_TOKEN is passed to semgrep ci --config")
   }
 
-  # Checkout rule: unchanged from the former check_markdown_lint.
+  # Checkout rule: a step that uses actions/checkout must set persist-credentials:
+  # false inside that step. A step ends at the next list item at its own indent,
+  # or at any line indented less than it.
   is_dash = (line ~ /^ *- /)
   if (step_active && ((is_dash && ind == step_indent) || ind < step_indent)) close_step()
   if (!step_active && is_dash) {
@@ -322,7 +324,7 @@ function check_pr_line(line, ind) {
     has_persist = 0
   }
   if (step_active) {
-    if (!has_co && line ~ CO_RE) {
+    if (!has_co && tolower(line) ~ CO_RE) {
       has_co = 1
       co_line = NR
       checkouts++
@@ -586,7 +588,7 @@ if require_text "semgrep.yml image reference" "$SG_IMAGE_REF"; then
   mutation_case "semgrep: bare image name with no tag or digest" check_hardening \
     "image: ${SG_IMAGE_REF}" 'image: semgrep/semgrep' "$MSG_IMAGE" "$SG_WORKFLOW"
   mutation_case "semgrep: container shorthand with an unpinned image" check_hardening \
-    $'    container:\n      # Tag kept beside the digest so update tooling can resolve a new release.\n      image: '"${SG_IMAGE_REF}" '    container: semgrep/semgrep' "$MSG_IMAGE" "$SG_WORKFLOW"
+    '    container:' $'    container: semgrep/semgrep\n    other:' "$MSG_IMAGE" "$SG_WORKFLOW"
   if require_hex "semgrep.yml image digest is 64 lower-case hex" "$SG_DIGEST" 64; then
     mutation_case "semgrep: digest removed leaving the tag" check_hardening \
       "@sha256:${SG_DIGEST}" '' "$MSG_IMAGE" "$SG_WORKFLOW"
@@ -777,6 +779,45 @@ jobs:
           persist-credentials: false
       - "uses": actions/cache@v4
 EOF
+cat > "${TMP_DIR}/refuse-quoted-checkout-key.yml" <<EOF
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${FX_SHA}
+        with:
+          persist-credentials: false
+      - "uses": actions/checkout@${FX_SHA}
+EOF
+cat > "${TMP_DIR}/refuse-spaced-colon-checkout.yml" <<EOF
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${FX_SHA}
+        with:
+          persist-credentials: false
+      - uses : actions/checkout@${FX_SHA}
+EOF
+cat > "${TMP_DIR}/refuse-upper-case-checkout.yml" <<EOF
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${FX_SHA}
+        with:
+          persist-credentials: false
+      - uses: Actions/Checkout@${FX_SHA}
+EOF
 
 # Expects the checker to accept the fixture with no output.
 accept_fixture() {
@@ -851,6 +892,15 @@ refuse_fixture check_hardening "refuses flow-style container: { image: foo }" \
 refuse_fixture check_hardening "refuses a quoted \"uses\": key with a tag" \
   "${TMP_DIR}/refuse-quoted-uses-key.yml" \
   "line 11: action is not pinned to a 40-character commit SHA"
+refuse_fixture check_hardening "refuses a quoted \"uses\": key on a checkout step without persist-credentials" \
+  "${TMP_DIR}/refuse-quoted-checkout-key.yml" \
+  "line 11: checkout persists credentials"
+refuse_fixture check_hardening "refuses a space before the colon on a checkout step without persist-credentials" \
+  "${TMP_DIR}/refuse-spaced-colon-checkout.yml" \
+  "line 11: checkout persists credentials"
+refuse_fixture check_hardening "refuses an upper-case Actions/Checkout step without persist-credentials" \
+  "${TMP_DIR}/refuse-upper-case-checkout.yml" \
+  "line 11: checkout persists credentials"
 
 # --- unreadable paths --------------------------------------------------------
 MISSING="${TMP_DIR}/does-not-exist.yml"
