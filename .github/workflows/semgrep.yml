@@ -2,7 +2,7 @@ name: Semgrep
 
 on:
   pull_request:
-    branches: ["*"]
+    branches: ["*", "milestone/**"]
 
 permissions:
   contents: read
@@ -11,9 +11,12 @@ jobs:
   semgrep:
     runs-on: ubuntu-latest
     container:
-      image: semgrep/semgrep
+      # Tag kept beside the digest so update tooling can resolve a new release.
+      image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # No token here: with SEMGREP_APP_TOKEN set, `semgrep ci --config` scans
+      # nothing and still exits 0.
       - run: semgrep ci --config p/default
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
