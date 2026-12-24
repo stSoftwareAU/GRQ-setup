@@ -6,7 +6,7 @@ name: ShellCheck
 
 on:
   pull_request:
-    branches: ["*"]
+    branches: ["*", "milestone/**"]
 
 permissions:
   contents: read
@@ -17,6 +17,8 @@ jobs:
     steps:
       # actions/checkout@v4.2.2
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       # ludeeus/action-shellcheck@2.0.0
       - name: Run ShellCheck
         uses: ludeeus/action-shellcheck@00cae500b08a931fb5698e11e79bfbd38e612a38
