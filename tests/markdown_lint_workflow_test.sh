@@ -186,7 +186,7 @@ BEGIN {
   SQ = sprintf("%c", 39)
   DQ = sprintf("%c", 34)
   CO_RE = "uses[" DQ SQ "]? *: *[" DQ SQ "]?actions/checkout@"
-  PERSIST_RE = "^ *(- +)?persist-credentials: false *$"
+  PERSIST_RE = "^ *(- +)?persist-credentials: false( +#.*)? *$"
   BRANCHES = "    branches: [" DQ "*" DQ ", " DQ "milestone/**" DQ "]"
   USES_KEY_RE = "^ *(- +)*[" DQ SQ "]?uses[" DQ SQ "]? *:( |$)"
   USES_FLOW_RE = "[{,] *[" DQ SQ "]?uses[" DQ SQ "]? *:"
@@ -656,9 +656,9 @@ defaults:
 EOF
 
 # --- standalone fixtures for check_hardening ---------------------------------
-# Every fixture carries a valid checkout step and a pull_request trigger, so
-# only the probed line can be refused. The probed line is line 11 in the step
-# fixtures and line 7 in the container fixtures.
+# Every fixture carries a pull_request trigger and a checkout step, so the
+# probed line is the only one that can be refused. The persist-credentials
+# refusal flags the checkout step itself.
 FX_SHA="0123456789abcdef0123456789abcdef01234567"
 FX_DIGEST="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
@@ -740,6 +740,18 @@ jobs:
           persist-credentials: false
       - name: "uses: x@v1"
 EOF
+cat > "${TMP_DIR}/accept-persist-trailing-comment.yml" <<EOF
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${FX_SHA}
+        with:
+          persist-credentials: false # Read-only job
+EOF
 cat > "${TMP_DIR}/refuse-flow-uses.yml" <<EOF
 on:
   pull_request:
@@ -818,6 +830,18 @@ jobs:
           persist-credentials: false
       - uses: Actions/Checkout@${FX_SHA}
 EOF
+cat > "${TMP_DIR}/refuse-persist-no-space-comment.yml" <<EOF
+on:
+  pull_request:
+    types: [opened]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@${FX_SHA}
+        with:
+          persist-credentials: false# not a comment
+EOF
 
 # Expects the checker to accept the fixture with no output.
 accept_fixture() {
@@ -882,6 +906,8 @@ accept_fixture check_hardening "accepts commented-out uses: and image: lines" \
   "${TMP_DIR}/accept-commented-out-lines.yml"
 accept_fixture check_hardening "accepts a name: that mentions uses: x@v1" \
   "${TMP_DIR}/accept-name-mentions-uses.yml"
+accept_fixture check_hardening "accepts persist-credentials: false with a trailing # comment" \
+  "${TMP_DIR}/accept-persist-trailing-comment.yml"
 
 refuse_fixture check_hardening "refuses flow-style - { uses: actions/cache@v4 }" \
   "${TMP_DIR}/refuse-flow-uses.yml" \
@@ -901,6 +927,9 @@ refuse_fixture check_hardening "refuses a space before the colon on a checkout s
 refuse_fixture check_hardening "refuses an upper-case Actions/Checkout step without persist-credentials" \
   "${TMP_DIR}/refuse-upper-case-checkout.yml" \
   "line 11: checkout persists credentials"
+refuse_fixture check_hardening "refuses persist-credentials: false# with no space before the hash" \
+  "${TMP_DIR}/refuse-persist-no-space-comment.yml" \
+  "line 8: checkout persists credentials"
 
 # --- unreadable paths --------------------------------------------------------
 MISSING="${TMP_DIR}/does-not-exist.yml"
