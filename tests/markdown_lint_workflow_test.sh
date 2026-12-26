@@ -39,7 +39,6 @@ set -uo pipefail
 SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_DIR="$(cd -P "${SCRIPT_DIR}/.." && pwd -P)"
 MD_WORKFLOW="${REPO_DIR}/.github/workflows/markdown-lint.yml"
-DR_WORKFLOW="${REPO_DIR}/.github/workflows/dependency-review.yml"
 SG_WORKFLOW="${REPO_DIR}/.github/workflows/semgrep.yml"
 SC_WORKFLOW="${REPO_DIR}/.github/workflows/shellcheck.yml"
 
@@ -503,8 +502,8 @@ if [[ ! "$MD_SPEC" =~ ^markdownlint-cli2@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
 fi
 MD_VERSION="${MD_SPEC#*@}"
 
-DR_CHECKOUT_SHA="$(sed -n 's/^ *- uses: actions\/checkout@\([0-9a-f]*\).*$/\1/p' "$DR_WORKFLOW")"
-DR_ACTION_SHA="$(sed -n 's/^ *- uses: actions\/dependency-review-action@\([0-9a-f]*\).*$/\1/p' "$DR_WORKFLOW")"
+SC_CHECKOUT_SHA="$(sed -n 's/^ *- uses: actions\/checkout@\([0-9a-f]*\).*$/\1/p' "$SC_WORKFLOW")"
+SC_ACTION_SHA="$(sed -n 's/^ *uses: ludeeus\/action-shellcheck@\([0-9a-f]*\).*$/\1/p' "$SC_WORKFLOW")"
 SG_IMAGE_REF="$(sed -n 's/^ *image: \([^ ]*\).*$/\1/p' "$SG_WORKFLOW")"
 SG_DIGEST="$(sed -n 's/^ *image: [^ ]*@sha256:\([0-9a-f]*\).*$/\1/p' "$SG_WORKFLOW")"
 
@@ -546,7 +545,7 @@ mutation_case "markdownlint-cli2 install missing" check_markdown_lint \
   "npm install -g ${MD_SPEC}" 'true' "no pinned markdownlint-cli2 install found"
 
 # Milestone and persist-credentials rules on each of the other workflows.
-for wf_path in "$DR_WORKFLOW" "$SG_WORKFLOW" "$SC_WORKFLOW"; do
+for wf_path in "$SG_WORKFLOW" "$SC_WORKFLOW"; do
   wf_name="${wf_path##*/}"
   mutation_case "$wf_name: milestone pattern removed" check_hardening \
     ', "milestone/**"' '' "$MSG_MILESTONE" "$wf_path"
@@ -554,34 +553,36 @@ for wf_path in "$DR_WORKFLOW" "$SG_WORKFLOW" "$SC_WORKFLOW"; do
     $'          persist-credentials: false\n' '' "$MSG_PERSIST" "$wf_path"
 done
 
-# dependency-review.yml: pins, quoting and line layout of uses: values.
-if require_hex "dependency-review.yml checkout SHA is 40 lower-case hex" "$DR_CHECKOUT_SHA" 40; then
-  mutation_case "dependency-review: checkout SHA replaced by v4" check_hardening \
-    "$DR_CHECKOUT_SHA" 'v4' "$MSG_ACTION" "$DR_WORKFLOW"
-  mutation_case "dependency-review: checkout SHA shortened by one character" check_hardening \
-    "$DR_CHECKOUT_SHA" "${DR_CHECKOUT_SHA:0:39}" "$MSG_ACTION" "$DR_WORKFLOW"
-  mutation_case "dependency-review: checkout SHA lengthened by one character" check_hardening \
-    "$DR_CHECKOUT_SHA" "${DR_CHECKOUT_SHA}0" "$MSG_ACTION" "$DR_WORKFLOW"
-  mutation_case "dependency-review: checkout ref value quoted" check_hardening \
-    "uses: actions/checkout@${DR_CHECKOUT_SHA}" "uses: \"actions/checkout@${DR_CHECKOUT_SHA}\"" \
-    "$MSG_ACTION" "$DR_WORKFLOW"
+# Pins, quoting and line layout of uses: values, in shellcheck.yml. (These ran
+# against dependency-review.yml until that workflow was removed, since
+# dependency review needs a public repository.)
+if require_hex "shellcheck.yml checkout SHA is 40 lower-case hex" "$SC_CHECKOUT_SHA" 40; then
+  mutation_case "shellcheck: checkout SHA replaced by v4" check_hardening \
+    "$SC_CHECKOUT_SHA" 'v4' "$MSG_ACTION" "$SC_WORKFLOW"
+  mutation_case "shellcheck: checkout SHA shortened by one character" check_hardening \
+    "$SC_CHECKOUT_SHA" "${SC_CHECKOUT_SHA:0:39}" "$MSG_ACTION" "$SC_WORKFLOW"
+  mutation_case "shellcheck: checkout SHA lengthened by one character" check_hardening \
+    "$SC_CHECKOUT_SHA" "${SC_CHECKOUT_SHA}0" "$MSG_ACTION" "$SC_WORKFLOW"
+  mutation_case "shellcheck: checkout ref value quoted" check_hardening \
+    "uses: actions/checkout@${SC_CHECKOUT_SHA}" "uses: \"actions/checkout@${SC_CHECKOUT_SHA}\"" \
+    "$MSG_ACTION" "$SC_WORKFLOW"
 fi
-if require_hex "dependency-review.yml dependency-review-action SHA is 40 lower-case hex" "$DR_ACTION_SHA" 40; then
-  mutation_case "dependency-review: dependency-review-action SHA replaced by v4" check_hardening \
-    "$DR_ACTION_SHA" 'v4' "$MSG_ACTION" "$DR_WORKFLOW"
-  mutation_case "dependency-review: dependency-review-action uses: value moved to the next line" check_hardening \
-    "uses: actions/dependency-review-action@${DR_ACTION_SHA}" \
-    $'uses:\n          actions/dependency-review-action@'"${DR_ACTION_SHA}" "$MSG_ACTION" "$DR_WORKFLOW"
+if require_hex "shellcheck.yml action-shellcheck SHA is 40 lower-case hex" "$SC_ACTION_SHA" 40; then
+  mutation_case "shellcheck: action-shellcheck SHA replaced by v4" check_hardening \
+    "$SC_ACTION_SHA" 'v4' "$MSG_ACTION" "$SC_WORKFLOW"
+  mutation_case "shellcheck: action-shellcheck uses: value moved to the next line" check_hardening \
+    "uses: ludeeus/action-shellcheck@${SC_ACTION_SHA}" \
+    $'uses:\n          ludeeus/action-shellcheck@'"${SC_ACTION_SHA}" "$MSG_ACTION" "$SC_WORKFLOW"
 fi
 
-# dependency-review.yml: the branch filter shapes that must be refused.
-mutation_case "dependency-review: branches as a block list with only *" check_hardening \
-  'branches: ["*", "milestone/**"]' $'branches:\n      - "*"' "$MSG_MILESTONE" "$DR_WORKFLOW"
-mutation_case "dependency-review: branches-ignore on milestone/** instead of branches" check_hardening \
-  'branches: ["*", "milestone/**"]' 'branches-ignore: ["milestone/**"]' "$MSG_MILESTONE" "$DR_WORKFLOW"
-mutation_case "dependency-review: paths filter added to pull_request" check_hardening \
+# Branch filter shapes that must be refused, in shellcheck.yml.
+mutation_case "shellcheck: branches as a block list with only *" check_hardening \
+  'branches: ["*", "milestone/**"]' $'branches:\n      - "*"' "$MSG_MILESTONE" "$SC_WORKFLOW"
+mutation_case "shellcheck: branches-ignore on milestone/** instead of branches" check_hardening \
+  'branches: ["*", "milestone/**"]' 'branches-ignore: ["milestone/**"]' "$MSG_MILESTONE" "$SC_WORKFLOW"
+mutation_case "shellcheck: paths filter added to pull_request" check_hardening \
   '    branches: ["*", "milestone/**"]' $'    branches: ["*", "milestone/**"]\n    paths: ["lib/**"]' \
-  "$MSG_OTHER_PR" "$DR_WORKFLOW"
+  "$MSG_OTHER_PR" "$SC_WORKFLOW"
 
 # semgrep.yml: the image pin, the container shorthand and the Semgrep token.
 if require_text "semgrep.yml image reference" "$SG_IMAGE_REF"; then

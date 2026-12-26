@@ -498,12 +498,11 @@ container image is pinned to a sha256 digest. Branch filters list
 | `markdown-lint.yml` | `markdownlint-cli2` 0.25.0 on Markdown sources, on Node 26.15.1 asserted before anything is installed |
 | `gitleaks.yml` | Secret detection in the PR diff |
 | `semgrep.yml` | Static analysis via `semgrep ci` with the `p/default` rules |
-| `dependency-review.yml` | Vulnerable-dependency review for the PR |
 
 `quality.yml` runs this same `./quality.sh`, so a failing test fails the
 pull request check. That job does not install `markdownlint-cli2`, so the
-gate skips it there and `markdown-lint.yml` runs it instead. Secret,
-static-analysis and dependency scans run only in CI. If the local gate
+gate skips it there and `markdown-lint.yml` runs it instead. Secret and
+static-analysis scans run only in CI. If the local gate
 passes with both optional linters installed, the shell, Markdown and test
 checks should pass in CI too.
 
@@ -518,8 +517,7 @@ flowchart LR
     CI --> ML[markdown-lint.yml]
     CI --> GL[gitleaks.yml]
     CI --> SG[semgrep.yml]
-    CI --> DR[dependency-review.yml]
-    QG & SC & ML & GL & SG & DR -->|all green| Merge[Merge to Develop]
+    QG & SC & ML & GL & SG -->|all green| Merge[Merge to Develop]
 ```
 
 ### PR summary archive
